@@ -116,12 +116,15 @@ const testMode = (() => {
       if (!drag.moved && Math.hypot(dx, dy) < 8) return;
       drag.moved = true; pos.x = drag.x + dx; pos.y = drag.y + dy; place();
     });
+    const cancelBtnDrag = () => { drag = null; };
     btn.addEventListener('pointerup', ev => {
-      if (!drag) return;
+      if (!drag || drag.id !== ev.pointerId) return;
       const moved = drag.moved; drag = null;
       if (moved) { try { localStorage.setItem(TEST_MODE.posKey, JSON.stringify(pos)); } catch (e) { /* 無 */ } return; }
       tap();
     });
+    btn.addEventListener('pointercancel', cancelBtnDrag);
+    btn.addEventListener('lostpointercapture', cancelBtnDrag);
     btn.addEventListener('click', ev => ev.stopPropagation());
     document.body.appendChild(btn);
     addEventListener('resize', place);
@@ -140,5 +143,34 @@ const testMode = (() => {
   const sb = document.getElementById('btnSettings');
   if (sb) sb.addEventListener('click', renderSeg);
   mount(); renderSeg(); bodyFlag();
+
+  // C3-STABILITY-001：有界記憶體診斷環形紀錄（僅測試模式啟用，不蒐集私密資料、不上傳存檔）
+  const DIAG_MAX = 80;
+  const diagBuf = [];
+  function diagLog(kind, msg, extra) {
+    if (!on) return;
+    const st = window.PHK && window.PHK.dragState ? window.PHK.dragState() : null;
+    const g = window.PHK && window.PHK.G ? window.PHK.G : null;
+    diagBuf.push({
+      t: Math.round(performance.now()),
+      kind: String(kind || 'info'),
+      msg: String(msg || ''),
+      phase: g ? g.phase : null,
+      wave: g ? g.wave : null,
+      paused: g ? !!g.paused : null,
+      drag: st,
+      extra: extra || null,
+    });
+    if (diagBuf.length > DIAG_MAX) diagBuf.shift();
+  }
+  window.addEventListener('error', ev => diagLog('error', ev.message || 'window.error', { file: ev.filename ? ev.filename.split('/').pop() : '', line: ev.lineno || 0 }));
+  window.addEventListener('unhandledrejection', ev => diagLog('rejection', ev.reason ? String(ev.reason) : 'unhandledrejection'));
+  window.PHK_DIAG = {
+    log: diagLog,
+    entries: () => diagBuf.slice(),
+    clear: () => { diagBuf.length = 0; },
+    dump: () => JSON.stringify({ on, count: diagBuf.length, entries: diagBuf }, null, 2),
+  };
+
   return { get on() { return on; }, set, shot, stamp };
 })();
