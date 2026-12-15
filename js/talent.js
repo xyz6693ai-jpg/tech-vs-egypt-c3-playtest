@@ -358,18 +358,22 @@ function talSetup() {
       if (talDown.moved) { TV.ty = null; TV.x = talDown.vx + dx; TV.y = talDown.vy + dy; talClamp(); drawTalents(); }
     }
   });
-  const up = ev => {
+  const up = (ev, fromWindow) => {
     if (!talPtrs.has(ev.pointerId)) return;
     talPtrs.delete(ev.pointerId);
     if (talPtrs.size < 2) talPinch = null;
     if (talPtrs.size === 0) {
-      if (talDown && !talDown.moved && ev.type === 'pointerup') talTap(ev.clientX, ev.clientY);
+      const r = talCv.getBoundingClientRect();
+      const inCv = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      if (talDown && !talDown.moved && ev.type === 'pointerup' && inCv && !fromWindow) talTap(ev.clientX, ev.clientY);
       talDown = null;
     }
   };
-  talCv.addEventListener('pointerup', up);
-  talCv.addEventListener('pointercancel', up);
-  talCv.addEventListener('lostpointercapture', up);
+  talCv.addEventListener('pointerup', ev => up(ev, false));
+  talCv.addEventListener('pointercancel', ev => up(ev, false));
+  talCv.addEventListener('lostpointercapture', ev => up(ev, true));
+  window.addEventListener('pointerup', ev => { if (talPtrs.has(ev.pointerId)) up(ev, true); });
+  window.addEventListener('pointercancel', ev => { if (talPtrs.has(ev.pointerId)) up(ev, true); });
   window.addEventListener('blur', resetTalPtrs);
   window.addEventListener('pagehide', resetTalPtrs);
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetTalPtrs(); });
