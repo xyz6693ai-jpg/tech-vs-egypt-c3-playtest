@@ -327,8 +327,9 @@ function talSetup() {
   talCv = talEl('talCanvas');
   if (!talCv || talCtx) return;
   talCtx = talCv.getContext('2d');
+  const resetTalPtrs = () => { talPtrs.clear(); talPinch = null; talDown = null; };
   talCv.addEventListener('pointerdown', ev => {
-    talCv.setPointerCapture(ev.pointerId);
+    try { talCv.setPointerCapture(ev.pointerId); } catch (e) { /* 無 */ }
     talPtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (talPtrs.size === 1) talDown = { x: ev.clientX, y: ev.clientY, vx: TV.x, vy: TV.y, moved: false };
     else if (talPtrs.size === 2) {
@@ -368,6 +369,10 @@ function talSetup() {
   };
   talCv.addEventListener('pointerup', up);
   talCv.addEventListener('pointercancel', up);
+  talCv.addEventListener('lostpointercapture', up);
+  window.addEventListener('blur', resetTalPtrs);
+  window.addEventListener('pagehide', resetTalPtrs);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetTalPtrs(); });
   talCv.addEventListener('wheel', ev => { ev.preventDefault(); talZoom(ev.deltaY < 0 ? 1.1 : 0.9); }, { passive: false });
   // 工單18：上面的 ＋／－ 鈕（以畫面中間為準放大縮小）
   document.getElementById('talZoomIn').addEventListener('click', () => talZoom(1.25));

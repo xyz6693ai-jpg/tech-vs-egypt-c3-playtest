@@ -22,6 +22,7 @@ button {
   font: inherit; color: #f3ead7; border: 0; border-radius: 12px;
   background: #2a2438; font-size: 18px; font-weight: 700;
   box-shadow: inset 0 -3px 0 rgba(0,0,0,.35);
+  touch-action: manipulation;
 }
 button:active { transform: translateY(1px); filter: brightness(1.2); }
 button:disabled { opacity: .35; }
@@ -56,7 +57,7 @@ button:disabled { opacity: .35; }
 
 /* 輸了 */
 .overlay { position: absolute; inset: 0; z-index: 40; background: rgba(5,3,10,.78); display: flex; align-items: center; justify-content: center; }
-.lose-box { text-align: center; }
+.lose-box { text-align: center; max-height: 100%; max-width: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 10px 8px; }
 .lose-title { font-size: 64px; font-weight: 900; color: #ff4d6a; letter-spacing: 8px; }
 .lose-sub { font-size: 22px; margin: 6px 0 26px; }
 .lose-box button { width: 220px; height: 64px; font-size: 26px; }

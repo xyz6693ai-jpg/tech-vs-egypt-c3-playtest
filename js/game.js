@@ -115,6 +115,7 @@ function rewindMax() { return G.wave > CHAPTER_N * CHAPTER_WAVES ? ADS.rewindEnd
 function cellKey(x, y) { return y * PACK_COLS + x; }
 
 function newGame(startWave = 1) {
+  cancelAllDrags('newGame');
   // 工單23：開局把點亮的天賦拍一張快照，這一局只用快照（局中點的下一局才生效）
   const talLit = talState().lit.slice();
   G = { talLit };
@@ -538,6 +539,7 @@ function cantBuy(o) {
   return null;
 }
 function buy(i) {
+  cancelAllDrags('buy');
   const o = G.shop[i];
   if (!o || G.phase !== 'shop') return false;
   const cost = shopPrice(o);
@@ -592,6 +594,7 @@ function rerollPrice() { return Math.max(0, (G.startWave > 1 && G.wave === G.sta
 // 工單14：刷新要先點「商店刷新 I」（每波 3 次），「商店刷新 II」再 +3 次
 function rerollMax() { return tal('rerollUnlock') + tal('rerollMax'); }
 function reroll() {
+  cancelAllDrags('reroll');
   if (G.phase !== 'shop') return;
   if (!tal('rerollUnlock')) { toast('要先點天賦「商店刷新 I」'); return; }
   if (G.rerolls >= rerollMax()) { toast(`這一波刷新 ${rerollMax()} 次用完了`); return; }
@@ -608,6 +611,7 @@ function reroll() {
 function selectedItem() { return G.items.find(i => i.uid === G.selected) || (G.reserve || []).find(i => i && i.uid === G.selected); }
 
 function sell() {
+  cancelAllDrags('sell');
   const it = selectedItem();
   if (!it || G.phase !== 'shop') return;
   G.gold += sellPrice(it.id, it.tier);
@@ -618,7 +622,7 @@ function sell() {
   renderUI();
 }
 
-function rotate() { rotateItem(selectedItem()); }
+function rotate() { cancelAllDrags('rotate'); rotateItem(selectedItem()); }
 function rotateItem(it) {
   if (!it || G.phase !== 'shop') return false;
   if (!G.items.includes(it)) { setRot(it, (it.rot + 1) % 4); return true; } // 後備背包裡的：直接轉
@@ -646,6 +650,7 @@ function rotateItem(it) {
 
 // AI 合成：把所有同名同階的兩兩合起來（合完還能再合就繼續）
 function autoMerge() {
+  cancelAllDrags('autoMerge');
   if (G.phase !== 'shop') return 0;
   let n = 0, found = true;
   while (found) {
@@ -734,11 +739,13 @@ function planWave() {
   G.next = { wave: w, queue: q };
 }
 function startWave() {
+  cancelAllDrags('startWave');
   if (G.phase !== 'shop') return;
   if (!G.items.some(i => ITEMS[i.id].kind === 'atk')) { toast('背包裡要有武器'); return; }
   G.rewindSnap = saveData(); // 工單15 廣告回溯：記住開打前的樣子
   tutDone();
   G.phase = 'fight';
+  diagNote('phase', 'startWave');
   G.statCache = new Map();
   G.waveStartLife = G.life;
   G.waveT = 0;
@@ -2128,6 +2135,7 @@ function pickInfo(o) {
 function sgnPct(v) { return `+${Math.round(v * 100)}%`; }
 
 function showPick() {
+  cancelAllDrags('showPick');
   const box = $('pickCards');
   box.innerHTML = '';
   $('pickTitle').textContent = G.pickKind === 'boss' ? '首領獎勵：選一個' : '選一個';
@@ -2276,10 +2284,18 @@ function lose() {
     for (let i = 0; i < 30; i++) G.particles.push({ x: PLAYER_X + rand(-30, 30), y: PLAYER_Y - rand(0, 80), vx: rand(-40, 40), vy: rand(-160, -40), life: rand(0.6, 1.2), color: pick(['#ffd34d', '#fff6b0', '#ffb321']), floor: PLAYER_Y + 30 });
     return;
   }
+  cancelAllDrags('lose');
+  G.intro = null;
+  hideStats();
+  for (const oid of ['dmgPanel', 'oddsPanel', 'bossPreview', 'bossTalk', 'pickScreen']) {
+    const el = $(oid);
+    if (el) el.classList.add('hidden');
+  }
   clearSave();
   swapBackNow();
   G.phase = 'lost';
   G.life = 0;
+  diagNote('phase', 'lose');
   // 第一局打到第 3 波以上倒下：保底至少 10 資料晶片（剛好點得起第 1 圈天賦）
   const F = FORMULA.firstRunFloor;
   if (META.runs === 0 && G.wave >= F.wave && G.runShards < F.chips) { META.shards += F.chips - G.runShards; G.runShards = F.chips; G.floored = true; }
@@ -2802,36 +2818,37 @@ function drawPackRest(c, cols, rows, gx, gy) {
     c.strokeStyle = `rgba(255,211,77,${f.t / 0.6})`; c.lineWidth = 4; c.stroke();
     f.t -= 1 / 60; if (f.t <= 0) G.unlockFx = null;
   }
-  // 放置預覽
-  if (drag && drag.moved) {
+  // 放置預覽（僅備戰階段有效，防止非備戰狀態出現殘影）
+  const activeDrag = G.phase === 'shop' && drag && drag.moved && drag.it ? drag : null;
+  if (activeDrag) {
     const tgt = dropTarget();
     if (tgt.merge) {
       c.fillStyle = 'rgba(255,92,240,.35)';
       for (const [x, y] of cellsOf(tgt.merge)) c.fillRect(gx + x * CELL + 2, gy + y * CELL + 2, CELL - 4, CELL - 4);
     } else {
-      const ok = canPlace(tgt.x, tgt.y, drag.it.cells, drag.it.uid);
+      const ok = canPlace(tgt.x, tgt.y, activeDrag.it.cells, activeDrag.it.uid);
       c.fillStyle = ok ? 'rgba(61,255,140,.28)' : 'rgba(255,77,106,.28)';
-      for (const [x, y] of cellsOf(drag.it, tgt.x, tgt.y)) {
+      for (const [x, y] of cellsOf(activeDrag.it, tgt.x, tgt.y)) {
         if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
         c.fillRect(gx + x * CELL + 2, gy + y * CELL + 2, CELL - 4, CELL - 4);
       }
     }
   }
   // 道具
-  const lk = drag && drag.moved ? [] : links();
+  const lk = activeDrag ? [] : links();
   const linked = new Set();
   for (const [b, a] of lk) { linked.add(a.uid); linked.add(b.uid); }
-  const si = drag && drag.moved ? { prim: {}, lit: {} } : syncInfo(); // 工單24：主屬性小圓點拿掉了，只剩色邊亮不亮
+  const si = activeDrag ? { prim: {}, lit: {} } : syncInfo(); // 工單24：主屬性小圓點拿掉了，只剩色邊亮不亮
   // 工單18：拖著遺物時，算出放在那裡會影響哪幾件武器
   let hotSet = null, hotCol = null;
-  if (drag && drag.moved && ITEMS[drag.it.id].kind === 'buf') {
-    const tg = dropTarget(), d0 = ITEMS[drag.it.id];
-    const cs = drag.it.cells.map(([a, b]) => [tg.x + a, tg.y + b]);
+  if (activeDrag && ITEMS[activeDrag.it.id].kind === 'buf') {
+    const tg = dropTarget(), d0 = ITEMS[activeDrag.it.id];
+    const cs = activeDrag.it.cells.map(([a, b]) => [tg.x + a, tg.y + b]);
     hotCol = d0.elemOf ? paleElem(d0.elemOf, 1, 0.2) : '#ffe680';
-    hotSet = new Set(G.items.filter(o => o !== drag.it && ITEMS[o.id].kind === 'atk' && cellsOf(o).some(([x1, y1]) => cs.some(([x2, y2]) => Math.abs(x1 - x2) + Math.abs(y1 - y2) === 1))).map(o => o.uid));
+    hotSet = new Set(G.items.filter(o => o !== activeDrag.it && ITEMS[o.id].kind === 'atk' && cellsOf(o).some(([x1, y1]) => cs.some(([x2, y2]) => Math.abs(x1 - x2) + Math.abs(y1 - y2) === 1))).map(o => o.uid));
   }
   for (const it of G.items) {
-    if (drag && drag.moved && drag.it === it) continue;
+    if (activeDrag && activeDrag.it === it) continue;
     const rf = G.relicFx && G.relicFx.get(it.uid);
     const rfl = rf && rf.t > 0 ? rf.t / 0.5 : 0; // 遺物發揮作用：閃一下光
     const cdp = towerCdP(it), cbox = cdp != null ? towerCdBox(it, gx, gy) : null, tcol = cbox ? wColor(it) : null;
@@ -2889,8 +2906,8 @@ function drawPackRest(c, cols, rows, gx, gy) {
   drawPackBossFx(c, gx, gy, CELL); // 工單20：共鳴光框、被停掉的道具、托特鎖定框、阿波菲斯交叉箭頭
   drawReserve(c);
   // 拖曳中的道具
-  if (drag && drag.moved) {
-    drawItem(c, drag.it, drag.px - drag.offX, drag.py - drag.offY, CELL, { alpha: 0.85, glow: '#fff' });
+  if (activeDrag) {
+    drawItem(c, activeDrag.it, activeDrag.px - activeDrag.offX, activeDrag.py - activeDrag.offY, CELL, { alpha: 0.85, glow: '#fff' });
   }
 }
 
@@ -2961,6 +2978,7 @@ function biggestHole(placed) {
   return best;
 }
 function tidyPack() {
+  cancelAllDrags('tidyPack');
   if (G.phase !== 'shop' || !G.items.length) return false;
   if (G.tidyUndo && G.tidyUndo.key === packLayoutKey()) return undoTidy();
   const n = it => it.cells.length;
@@ -3008,16 +3026,16 @@ function ptrAngle() {
   return Math.atan2(b.y - a.y, b.x - a.x);
 }
 packCanvas.addEventListener('pointerdown', ev => {
-  if (G.paused || G.phase === 'lost') return;
+  if (G.paused || G.phase === 'lost' || shopDrag) return; // 商店拖曳進行中不可搶佔 drag
   packPtrs.set(ev.pointerId, packLocal(ev));
   try { packCanvas.setPointerCapture(ev.pointerId); } catch (e) { /* 無 */ }
   if (packPtrs.size === 2) {
     if (G.phase !== 'shop') return;
     const [a, b] = [...packPtrs.values()];
     const { gx, gy } = gridOrigin();
-    const it = (drag && drag.it) || itemAt(Math.floor(((a.x + b.x) / 2 - gx) / CELL), Math.floor(((a.y + b.y) / 2 - gy) / CELL)) ||
+    const it = (drag && drag.fromShop == null && drag.it) || itemAt(Math.floor(((a.x + b.x) / 2 - gx) / CELL), Math.floor(((a.y + b.y) / 2 - gy) / CELL)) ||
       itemAt(Math.floor((a.x - gx) / CELL), Math.floor((a.y - gy) / CELL)) || selectedItem();
-    drag = null;
+    if (drag && drag.fromShop == null) drag = null;
     twist = it ? { it, a0: ptrAngle() } : null;
     if (it) { G.selected = it.uid; hideTip(); }
     return;
@@ -3030,7 +3048,7 @@ packCanvas.addEventListener('pointerdown', ev => {
     const rit = resItemAt(ri);
     if (!rit) return;
     G.lockSel = null;
-    drag = { it: rit, fromRes: ri, offX: CELL / 2, offY: CELL / 2, px: p.x, py: p.y, sx: p.x, sy: p.y, moved: false };
+    drag = { it: rit, pid: ev.pointerId, fromRes: ri, offX: CELL / 2, offY: CELL / 2, px: p.x, py: p.y, sx: p.x, sy: p.y, moved: false };
     return;
   }
   const cx = Math.floor((p.x - gx) / CELL), cy = Math.floor((p.y - gy) / CELL);
@@ -3043,7 +3061,7 @@ packCanvas.addEventListener('pointerdown', ev => {
     return;
   }
   G.lockSel = null;
-  drag = { it, offX: p.x - (gx + it.x * CELL), offY: p.y - (gy + it.y * CELL), px: p.x, py: p.y, sx: p.x, sy: p.y, moved: false };
+  drag = { it, pid: ev.pointerId, offX: p.x - (gx + it.x * CELL), offY: p.y - (gy + it.y * CELL), px: p.x, py: p.y, sx: p.x, sy: p.y, moved: false };
 });
 packCanvas.addEventListener('pointermove', ev => {
   if (packPtrs.has(ev.pointerId)) packPtrs.set(ev.pointerId, packLocal(ev));
@@ -3054,7 +3072,8 @@ packCanvas.addEventListener('pointermove', ev => {
     if (Math.abs(d) > 0.7) { rotateItem(twist.it); twist.a0 = ptrAngle(); }
     return;
   }
-  if (!drag) return;
+  if (!drag || drag.fromShop != null) return;
+  if (drag.pid != null && drag.pid !== ev.pointerId) return;
   const p = packLocal(ev);
   drag.px = p.x; drag.py = p.y;
   if (!drag.moved && Math.hypot(p.x - drag.sx, p.y - drag.sy) > 8 && G.phase === 'shop') {
@@ -3065,7 +3084,7 @@ packCanvas.addEventListener('pointermove', ev => {
 function endPackDrag() {
   if (!drag || drag.fromShop != null) return; // 工單23：商店拖過來的由 shopDragEnd 處理
   const d = drag;
-  if (d.moved) {
+  if (d.moved && G.phase === 'shop') {
     const tgt = dropTarget();
     const ri = resSlotAt({ x: d.px, y: d.py });
     drag = null;
@@ -3093,18 +3112,34 @@ function endPackDrag() {
     }
   } else {
     drag = null;
-    G.selected = d.it.uid;
-    G.shopSel = -1;
-    showItemTip(d.it);
+    if (!d.moved) {
+      G.selected = d.it.uid;
+      G.shopSel = -1;
+      showItemTip(d.it);
+    }
   }
   renderUI();
 }
-packCanvas.addEventListener('pointerup', ev => {
-  packPtrs.delete(ev.pointerId);
-  if (twist) { if (packPtrs.size === 0) twist = null; drag = null; return; }
-  endPackDrag();
-});
-packCanvas.addEventListener('pointercancel', ev => { packPtrs.delete(ev.pointerId); if (!drag || drag.fromShop == null) drag = null; if (!packPtrs.size) twist = null; });
+function releasePackPtr(ev, cancel) {
+  const had = packPtrs.delete(ev.pointerId);
+  if (!had && (!drag || drag.fromShop != null || drag.pid !== ev.pointerId)) return;
+  if (twist) {
+    if (packPtrs.size === 0) twist = null;
+    if (drag && drag.fromShop == null) drag = null;
+    return;
+  }
+  if (cancel) {
+    if (drag && drag.fromShop == null && (drag.pid == null || drag.pid === ev.pointerId)) drag = null;
+    if (!packPtrs.size) twist = null;
+    return;
+  }
+  if (drag && drag.fromShop == null && (drag.pid == null || drag.pid === ev.pointerId)) endPackDrag();
+}
+packCanvas.addEventListener('pointerup', ev => releasePackPtr(ev, false));
+packCanvas.addEventListener('pointercancel', ev => releasePackPtr(ev, true));
+packCanvas.addEventListener('lostpointercapture', ev => releasePackPtr(ev, true));
+window.addEventListener('pointerup', ev => { if (packPtrs.has(ev.pointerId)) releasePackPtr(ev, false); });
+window.addEventListener('pointercancel', ev => { if (packPtrs.has(ev.pointerId)) releasePackPtr(ev, true); });
 
 /* ---------------- 說明小框 ---------------- */
 const tipEl = $('tip');
@@ -3438,7 +3473,8 @@ function renderUI() {
 for (let i = 0; i < 5; i++) {
   $(`card${i}`).addEventListener('click', () => {
     if (G.paused || !G.shop[i] || i >= G.slots) return;
-    if (lastShopDrag && lastShopDrag.noClick) { lastShopDrag = null; return; } // 工單23：剛拖完不算點
+    if (lastShopDrag && lastShopDrag.noClick && lastShopDrag.i === i && Date.now() - lastShopDrag.at < 400) { lastShopDrag = null; return; } // 工單23：剛拖完同一張卡不算點
+    lastShopDrag = null;
     G.shopSel = i;
     G.selected = null;
     renderUI();
@@ -3448,7 +3484,53 @@ for (let i = 0; i < 5; i++) {
 
 // 工單23：商店商品直接拖到背包想放的位置，放下就買並放在那裡（點一下購買保留）
 // 拖的時候另一隻手指點一下（或按 R）轉方向；算力不夠、放不下、武器滿了：彈回商品格並跳提示
-let shopDrag = null; // { i, pid, sx, sy, on, ghost }
+let shopDrag = null; // { i, pid, sx, sy, on, ghost, cardEl }
+const activeShopGhosts = new Map(); // ghost canvas -> { timer, raf }
+function diagNote(kind, msg, extra) {
+  if (window.PHK_DIAG && typeof window.PHK_DIAG.log === 'function') window.PHK_DIAG.log(kind, msg, extra);
+}
+function dragState() {
+  return {
+    shopDrag: shopDrag ? { i: shopDrag.i, pid: shopDrag.pid, on: !!shopDrag.on, hasGhost: !!shopDrag.ghost } : null,
+    packDrag: drag ? { fromShop: drag.fromShop != null ? drag.fromShop : null, moved: !!drag.moved, id: drag.it ? drag.it.id : null, rot: drag.it ? drag.it.rot : null } : null,
+    packPtrs: packPtrs.size,
+    twist: !!twist,
+    ghostNodes: document.querySelectorAll('.shop-ghost').length,
+  };
+}
+function removeShopGhost(g) {
+  if (!g) return;
+  const rec = activeShopGhosts.get(g);
+  if (rec) {
+    if (rec.timer) clearTimeout(rec.timer);
+    if (rec.raf) cancelAnimationFrame(rec.raf);
+    activeShopGhosts.delete(g);
+  }
+  if (g.parentNode) g.remove();
+}
+function cancelAllDrags(reason) {
+  let had = false;
+  if (shopDrag) {
+    had = true;
+    const sd = shopDrag;
+    shopDrag = null;
+    if (sd.cardEl && sd.pid != null) { try { sd.cardEl.releasePointerCapture(sd.pid); } catch (e) { /* 無 */ } }
+    if (sd.ghost) removeShopGhost(sd.ghost);
+  }
+  if (activeShopGhosts.size) {
+    had = true;
+    for (const g of [...activeShopGhosts.keys()]) removeShopGhost(g);
+  }
+  const stray = document.querySelectorAll('.shop-ghost');
+  if (stray.length) {
+    had = true;
+    stray.forEach(el => el.remove());
+  }
+  if (drag) { had = true; drag = null; }
+  if (packPtrs.size) { had = true; packPtrs.clear(); }
+  if (twist) { had = true; twist = null; }
+  if (had) diagNote('drag', `cancelAllDrags:${reason || 'unknown'}`);
+}
 function buyPlace(i, it, tgt, toRes) {
   const o = G.shop[i];
   if (!o || G.phase !== 'shop') return '';
@@ -3480,7 +3562,8 @@ function buyPlace(i, it, tgt, toRes) {
   return null;
 }
 function shopGhostDraw() {
-  const g = shopDrag && shopDrag.ghost; if (!g) return;
+  const g = shopDrag && shopDrag.ghost;
+  if (!g || !drag || !drag.it || drag.fromShop !== shopDrag.i) { cancelAllDrags('ghostDraw-mismatch'); return; }
   const it = drag.it, k = packCanvas.getBoundingClientRect().width / PACK_W, u = CELL * k * 0.9;
   const dpr = Math.min(3, window.devicePixelRatio || 1);
   g.width = it.w * u * dpr; g.height = it.h * u * dpr; g.style.width = `${it.w * u}px`; g.style.height = `${it.h * u}px`;
@@ -3488,6 +3571,7 @@ function shopGhostDraw() {
   drawItem(cx, it, 0, 0, u, { alpha: 0.9, glow: '#fff' });
 }
 function shopGhostMove(ev) {
+  if (!shopDrag || !shopDrag.ghost || !drag || !drag.it || drag.fromShop !== shopDrag.i) { cancelAllDrags('ghostMove-mismatch'); return; }
   const g = shopDrag.ghost, it = drag.it, k = packCanvas.getBoundingClientRect().width / PACK_W, u = CELL * k * 0.9;
   g.style.left = `${ev.clientX - it.w * u / 2}px`; g.style.top = `${ev.clientY - it.h * u / 2}px`;
   const r = packCanvas.getBoundingClientRect();
@@ -3495,18 +3579,33 @@ function shopGhostMove(ev) {
 }
 function shopDragRotate() {
   if (!shopDrag || !shopDrag.on) return;
+  if (G.phase !== 'shop' || G.paused || !drag || !drag.it || drag.fromShop !== shopDrag.i) { cancelAllDrags('rotate-mismatch'); return; }
   setRot(drag.it, drag.it.rot + 1);
   drag.offX = drag.it.w * CELL / 2; drag.offY = drag.it.h * CELL / 2;
   shopGhostDraw();
 }
 function shopDragEnd(ev, cancel) {
   const sd = shopDrag; shopDrag = null;
-  if (!sd || !sd.on) return;
-  sd.noClick = true; lastShopDrag = sd;
+  if (!sd) return;
+  if (sd.cardEl && sd.pid != null) { try { sd.cardEl.releasePointerCapture(sd.pid); } catch (e) { /* 無 */ } }
+  if (!sd.on) {
+    if (sd.ghost) removeShopGhost(sd.ghost);
+    if (drag && drag.fromShop === sd.i) drag = null;
+    return;
+  }
+  sd.noClick = true; sd.at = Date.now(); lastShopDrag = sd;
+  const g = sd.ghost;
+  if (cancel || !G || G.phase !== 'shop' || G.paused || !drag || !drag.it || drag.fromShop !== sd.i) {
+    if (drag && drag.fromShop === sd.i) drag = null;
+    removeShopGhost(g);
+    diagNote('drag', cancel ? 'shopDrag-cancel' : 'shopDrag-abort-phase');
+    if (G) renderUI();
+    return;
+  }
   const p = packLocal(ev);
   drag.px = p.x; drag.py = p.y;
   const r = packCanvas.getBoundingClientRect();
-  const inPack = !cancel && ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+  const inPack = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
   let why = '放到背包格子上才會買';
   if (inPack) {
     const ri = resSlotAt(p);
@@ -3514,14 +3613,24 @@ function shopDragEnd(ev, cancel) {
     else why = buyPlace(sd.i, drag.it, dropTarget(), false);
   }
   drag = null;
-  const g = sd.ghost;
-  if (why == null) { g.remove(); renderUI(); return; }
+  if (why == null) { removeShopGhost(g); diagNote('drag', 'shopDrag-bought'); renderUI(); return; }
   if (why) toast(why);
-  // 彈回商品格
-  const cr = $(`card${sd.i}`).getBoundingClientRect();
+  diagNote('drag', 'shopDrag-bounce', { why });
+  // 彈回商品格（交由 activeShopGhosts 追蹤，任何狀態切換皆可立即清除，不殘留）
+  const cardEl = $(`card${sd.i}`);
+  if (!g || !cardEl || G.phase !== 'shop') { removeShopGhost(g); renderUI(); return; }
+  const cr = cardEl.getBoundingClientRect();
   g.style.opacity = '1'; g.style.transition = 'left .22s ease-out, top .22s ease-out, opacity .22s';
-  requestAnimationFrame(() => { g.style.left = `${cr.left + cr.width / 2 - g.offsetWidth / 2}px`; g.style.top = `${cr.top + cr.height / 2 - g.offsetHeight / 2}px`; g.style.opacity = '0.2'; });
-  setTimeout(() => g.remove(), 260);
+  const rec = { timer: 0, raf: 0 };
+  activeShopGhosts.set(g, rec);
+  rec.raf = requestAnimationFrame(() => {
+    rec.raf = 0;
+    if (!activeShopGhosts.has(g)) return;
+    g.style.left = `${cr.left + cr.width / 2 - g.offsetWidth / 2}px`;
+    g.style.top = `${cr.top + cr.height / 2 - g.offsetHeight / 2}px`;
+    g.style.opacity = '0.2';
+  });
+  rec.timer = setTimeout(() => removeShopGhost(g), 260);
   renderUI();
 }
 let lastShopDrag = null;
@@ -3530,31 +3639,51 @@ for (let i = 0; i < 5; i++) {
   card.addEventListener('pointerdown', ev => {
     if (G.paused || G.phase !== 'shop' || !G.shop[i] || i >= G.slots || shopDrag) return;
     if (ev.target.closest && ev.target.closest('.card-lock')) return;
-    shopDrag = { i, pid: ev.pointerId, sx: ev.clientX, sy: ev.clientY, on: false };
+    shopDrag = { i, pid: ev.pointerId, sx: ev.clientX, sy: ev.clientY, on: false, ghost: null, cardEl: card };
+    try { card.setPointerCapture(ev.pointerId); } catch (e) { /* 無 */ }
     lastShopDrag = null;
+  });
+  card.addEventListener('lostpointercapture', ev => {
+    if (shopDrag && shopDrag.pid === ev.pointerId) {
+      if (shopDrag.on) shopDragEnd(ev, true);
+      else shopDrag = null;
+    }
   });
 }
 window.addEventListener('pointerdown', ev => { // 拖著商品時另一隻手指點一下：轉方向
-  if (shopDrag && shopDrag.on && ev.pointerId !== shopDrag.pid) { ev.stopPropagation(); ev.preventDefault(); shopDragRotate(); }
+  if (!shopDrag || !shopDrag.on) return;
+  if (!G || G.phase !== 'shop' || G.paused || !drag || drag.fromShop !== shopDrag.i) { cancelAllDrags('stale-capture'); return; }
+  if (ev.pointerId !== shopDrag.pid) { ev.stopPropagation(); ev.preventDefault(); shopDragRotate(); }
 }, true);
 window.addEventListener('keydown', ev => { if (shopDrag && shopDrag.on && (ev.key === 'r' || ev.key === 'R')) shopDragRotate(); });
 window.addEventListener('pointermove', ev => {
   if (!shopDrag || ev.pointerId !== shopDrag.pid) return;
+  if (!G || G.phase !== 'shop' || G.paused) { cancelAllDrags('move-phase'); return; }
   if (!shopDrag.on) {
-    if (Math.hypot(ev.clientX - shopDrag.sx, ev.clientY - shopDrag.sy) < 10 || drag || G.phase !== 'shop') return;
-    const o = G.shop[shopDrag.i]; if (!o) { shopDrag = null; return; }
+    if (Math.hypot(ev.clientX - shopDrag.sx, ev.clientY - shopDrag.sy) < 10 || drag) return;
+    const o = G.shop[shopDrag.i]; if (!o) { cancelAllDrags('move-empty-slot'); return; }
     const it = makeItem(o.id, o.tier, 0, 0); if (o.edge) it.edge = Object.assign({}, o.edge);
     drag = { it, fromShop: shopDrag.i, offX: it.w * CELL / 2, offY: it.h * CELL / 2, px: -999, py: -999, sx: 0, sy: 0, moved: true };
     const g = document.createElement('canvas'); g.className = 'shop-ghost'; document.body.appendChild(g);
+    activeShopGhosts.set(g, { timer: 0, raf: 0 });
     shopDrag.on = true; shopDrag.ghost = g; G.shopSel = -1; G.selected = null; hideTip();
     shopGhostDraw();
+    diagNote('drag', 'shopDrag-start', { i: shopDrag.i, id: o.id });
     toast('拖到背包放下就買；另一隻手指點一下可以轉方向');
   }
+  if (!drag || drag.fromShop !== shopDrag.i) { cancelAllDrags('move-mismatch'); return; }
   const p = packLocal(ev); drag.px = p.x; drag.py = p.y;
   shopGhostMove(ev);
 });
-window.addEventListener('pointerup', ev => { if (shopDrag && ev.pointerId === shopDrag.pid) { if (shopDrag.on) shopDragEnd(ev); else shopDrag = null; } });
+window.addEventListener('pointerup', ev => { if (shopDrag && ev.pointerId === shopDrag.pid) { if (shopDrag.on) shopDragEnd(ev, false); else shopDrag = null; } });
 window.addEventListener('pointercancel', ev => { if (shopDrag && ev.pointerId === shopDrag.pid) { if (shopDrag.on) shopDragEnd(ev, true); else shopDrag = null; } });
+window.addEventListener('blur', () => cancelAllDrags('blur'));
+window.addEventListener('pagehide', () => cancelAllDrags('pagehide'));
+window.addEventListener('pageshow', () => { lastT = performance.now(); diagNote('lifecycle', 'pageshow'); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelAllDrags('visibility-hidden');
+  else { lastT = performance.now(); diagNote('lifecycle', 'visibility-visible'); }
+});
 
 $('btnRotate').addEventListener('click', rotate);
 $('btnTidy').addEventListener('click', () => { if (!G.paused) tidyPack(); });
@@ -3575,6 +3704,7 @@ $('btnSpeed').addEventListener('click', ev => {
 // 去除廣告買過了：五種廣告獎勵都直接給，不用看（次數限制一樣）
 function adFree() { return !!META.noAds; }
 function showAd(what, done) {
+  cancelAllDrags('showAd');
   if (adFree()) { done(); return; }
   const box = $('adScreen'), btn = $('adClose');
   const was = G.paused; G.paused = true;
@@ -3596,6 +3726,7 @@ function adSeenAdd() {
   if (k && FXLIB.cooldown.P.styles.filter(cdSkinOpen).length > before) toast(`解鎖冷卻造型「${FXLIB.cooldown.P.names[k]}」，到設定裡換`);
 }
 function showPay(what, price, done) {
+  cancelAllDrags('showPay');
   $('payWhat').textContent = what; $('payPrice').textContent = price;
   $('payScreen').classList.remove('hidden');
   $('payOk').onclick = () => { $('payScreen').classList.add('hidden'); done(); };
@@ -3610,6 +3741,8 @@ function firstClearChips() {
 }
 /* ---------------- 工單16：主線通關成績單、管理員權限動畫、無盡冥界 ---------------- */
 function showClear() {
+  cancelAllDrags('showClear');
+  G.intro = null;
   G.phase = 'clear'; G.paused = true;
   clearSave();
   const first = !META.mainClear;
@@ -3684,6 +3817,7 @@ function beginEndless() {
 }
 // 工單18：遊戲自己的確認視窗（全遊戲不用瀏覽器的 alert／confirm／prompt）
 function askBox(o, onOk, onNo) {
+  cancelAllDrags('askBox');
   $('askTitle').textContent = o.title || '確定嗎？';
   $('askText').textContent = o.text || '';
   $('askOk').textContent = o.ok || '確定';
@@ -3816,6 +3950,7 @@ $('btnLogin').addEventListener('click', openLogin);
 
 /* ---------------- 工單15：過場動畫（文字＋簡單畫面，可以跳過） ---------------- */
 function playCutscene(key, then) {
+  cancelAllDrags('cutscene');
   const S = CUTSCENES[key];
   if (!S) { if (then) then(); return; }
   if (!META.cuts) META.cuts = [];
@@ -3884,12 +4019,17 @@ function tutDone() {
 /* ---------------- 主畫面、永久升級、選起點、設定後台 ---------------- */
 const SCREENS = ['homeScreen', 'talentScreen', 'startScreen', 'setScreen'];
 function showScreen(id) {
+  cancelAllDrags(`screen:${id || 'game'}`);
   for (const k of SCREENS) $(k).classList.toggle('hidden', k !== id);
   hideTip();
   if (id) {
+    G.intro = null;
+    hideStats();
     G.paused = true;
-    $('pickScreen').classList.add('hidden');
-    $('loseScreen').classList.add('hidden');
+    for (const oid of ['pickScreen', 'loseScreen', 'dmgPanel', 'oddsPanel', 'bossPreview', 'bossTalk']) {
+      const el = $(oid);
+      if (el) el.classList.add('hidden');
+    }
   }
   if (id === 'homeScreen') renderHome();
   if (id === 'talentScreen') renderTalents();
@@ -4012,6 +4152,7 @@ $('btnWipe').addEventListener('click', () => {
 
 /* ---------------- 機率查看 ---------------- */
 function showOdds() {
+  cancelAllDrags('showOdds');
   if (G.paused) return;
   hideTip();
   const odds = tierOdds(G.wave, tal('tierLuck')); // 工單15：1～5 階基本機率表，天賦 tierLuck 可調高高階
@@ -4099,6 +4240,7 @@ function statsHTML() {
 }
 let statsPaused = false;
 function showStats() {
+  cancelAllDrags('showStats');
   if (G.paused && !statsPaused) return;
   hideTip();
   $('statsBody').innerHTML = statsHTML();
@@ -4193,9 +4335,11 @@ document.addEventListener('pointerdown', ev => { if (monCardOf && !monCard.conta
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
 document.addEventListener('touchmove', e => { if (e.touches.length > 1 || e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
 let lastTouchEnd = 0;
+const TOUCH_CLICK_SEL = 'button, a, input, textarea, select, summary, label, .card, .pick-card, .odds-tier, .start-btn, [role="button"]';
 document.addEventListener('touchend', e => {
   const now = Date.now();
-  if (now - lastTouchEnd < 320) e.preventDefault(); // 連點兩下不放大
+  const isInteractive = e.target && e.target.closest && !!e.target.closest(TOUCH_CLICK_SEL);
+  if (!isInteractive && (!e.touches || e.touches.length === 0) && now - lastTouchEnd < 320) e.preventDefault(); // 連點背景不放大，但不攔截按鈕 click
   lastTouchEnd = now;
 }, { passive: false });
 document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
@@ -4267,30 +4411,41 @@ document.addEventListener('pointerdown', ev => { if (G && G.intro) { G.intro = n
 let lastT = performance.now();
 let lastGold = -1;
 let dmgUiT = 0;
+let loopErrCount = 0;
 function loop(now) {
-  const dt = Math.min(0.05, (now - lastT) / 1000);
+  const gapMs = now - lastT;
+  const dt = gapMs > 0 ? Math.min(0.05, gapMs / 1000) : 0;
   lastT = now;
-  if (G.intro) { G.intro.e += dt; if (G.intro.e >= FXLIB.boss.intro.total() || !G.monsters.includes(G.intro.m)) G.intro = null; } // 工單26：王出場特寫停格（時間停住）
-  else if (G.hitStop > 0) G.hitStop -= dt; // 工單26：打擊停頓（整個戰場停一下）
-  else if (!G.paused) {
-    const steps = SPEED * (G.phase === 'fight' ? speedMul : 1);
-    for (let i = 0; i < steps && G.phase !== 'lost'; i++) update(dt);
-    if (G.phase === 'lost') update(0); // 讓沙粒等停住
+  if (gapMs > 120) diagNote('frame-spike', 'raf-gap', { gapMs: Math.round(gapMs) });
+  try {
+    if (G.intro) { G.intro.e += dt; if (G.intro.e >= FXLIB.boss.intro.total() || !G.monsters.includes(G.intro.m)) G.intro = null; } // 工單26：王出場特寫停格（時間停住）
+    else if (G.hitStop > 0) G.hitStop -= dt; // 工單26：打擊停頓（整個戰場停一下）
+    else if (!G.paused) {
+      const steps = SPEED * (G.phase === 'fight' ? speedMul : 1);
+      for (let i = 0; i < steps && G.phase !== 'lost'; i++) update(dt);
+      if (G.phase === 'lost') update(0); // 讓沙粒等停住
+    }
+    animField(dt);
+    tickMonCard(dt);
+    tickMergeFx(dt);
+    tickElemLv(dt);
+    tickCubes(dt * (G.phase === 'fight' ? speedMul : 1));
+    drawField();
+    drawPack();
+    drawFxTop();
+    renderHotkeys(); bossPreviewCheck(); // 工單20：三個按鍵、王關預告
+    if ((dmgUiT += dt) > 0.5) { dmgUiT = 0; renderDmgPanel(); }
+    const life = $('sLife');
+    if (life.textContent !== fmtNum(Math.ceil(Math.max(0, G.life)))) { life.textContent = fmtNum(Math.ceil(Math.max(0, G.life))); }
+    if (G.gold !== lastGold) { lastGold = G.gold; renderUI(); }
+    loopErrCount = 0;
+  } catch (err) {
+    loopErrCount++;
+    diagNote('loop-error', err && err.message ? err.message : String(err), { count: loopErrCount });
+    throw err;
+  } finally {
+    if (loopErrCount < 5) requestAnimationFrame(loop);
   }
-  animField(dt);
-  tickMonCard(dt);
-  tickMergeFx(dt);
-  tickElemLv(dt);
-  tickCubes(dt * (G.phase === 'fight' ? speedMul : 1));
-  drawField();
-  drawPack();
-  drawFxTop();
-  renderHotkeys(); bossPreviewCheck(); // 工單20：三個按鍵、王關預告
-  if ((dmgUiT += dt) > 0.5) { dmgUiT = 0; renderDmgPanel(); }
-  const life = $('sLife');
-  if (life.textContent !== fmtNum(Math.ceil(Math.max(0, G.life)))) { life.textContent = fmtNum(Math.ceil(Math.max(0, G.life))); }
-  if (G.gold !== lastGold) { lastGold = G.gold; renderUI(); }
-  requestAnimationFrame(loop);
 }
 
 fitStage();
@@ -4313,4 +4468,4 @@ function simWave(maxSec = 400) {
 }
 // 工單25：背包畫出來的範圍（戰鬥時縮小靠左用）
 function packBox() { const { cols, rows } = packSize(), { gx, gy } = gridOrigin(), side = reserveN() > 0 ? RES_GAP + CELL : 0; return { l: gx - 6, r: gx + cols * CELL + side + 6, t: gy - 6, b: gy + rows * CELL + 6 }; }
-window.PHK = { get G() { return G; }, packBox, calcElemLv, elemFxScore, rollPicks, rollElemPick, showMonCard, hideMonCard, mergeFx, showPick, tryMerge, showStats, hideStats, totalPower, weaponDps, itemTipHTML, setGeom, get fieldK() { return fieldK; }, planWave, fmtNum, showItemTip, renderUI, get META() { return META; }, set META(m) { META = m; }, SETTINGS, buy, reroll, rerollPrice, unlock, canUnlock, unlockCost, isOpen, fitRows, beginRun, tal, lightTalent, canReach, resetTalents, renderTalents, tidyPack, undoTidy, fitRotated, toggleLock, shopPrice, lockLeft, lockMax, allLocked, get TV() { return TV; }, startChoices, showScreen, resume, saveMeta, sell, rotate, startWave, tryMerge, autoMerge, choosePick, findSpot, links, weaponStats, newGame, simWave, saveGame, loadGame, clearSave, showOdds, get speedMul() { return speedMul; }, rewind, showAd, playCutscene, checkLogin, packElems, comboOk, ctlWeight, firstClearChips, chaptersCleared, reserveN, packStep, talPageTap, talPageSwitch, adReroll, tutStart, tutDone, updateAllies, curseOnDeath, showClear, playAdmin, beginEndless, renderHome, winWave, spawn, useHotkey, openDmgPanel, resonance, damage, lose };
+window.PHK = { get G() { return G; }, packBox, calcElemLv, elemFxScore, rollPicks, rollElemPick, showMonCard, hideMonCard, mergeFx, showPick, tryMerge, showStats, hideStats, totalPower, weaponDps, itemTipHTML, setGeom, get fieldK() { return fieldK; }, planWave, fmtNum, showItemTip, renderUI, get META() { return META; }, set META(m) { META = m; }, SETTINGS, buy, reroll, rerollPrice, unlock, canUnlock, unlockCost, isOpen, fitRows, beginRun, tal, lightTalent, canReach, resetTalents, renderTalents, tidyPack, undoTidy, fitRotated, toggleLock, shopPrice, lockLeft, lockMax, allLocked, get TV() { return TV; }, startChoices, showScreen, resume, saveMeta, sell, rotate, startWave, tryMerge, autoMerge, choosePick, findSpot, links, weaponStats, newGame, simWave, saveGame, loadGame, clearSave, showOdds, get speedMul() { return speedMul; }, rewind, showAd, playCutscene, checkLogin, packElems, comboOk, ctlWeight, firstClearChips, chaptersCleared, reserveN, packStep, talPageTap, talPageSwitch, adReroll, tutStart, tutDone, updateAllies, curseOnDeath, showClear, playAdmin, beginEndless, renderHome, winWave, spawn, useHotkey, openDmgPanel, resonance, damage, lose, dragState, cancelAllDrags };
